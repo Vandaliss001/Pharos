@@ -1,0 +1,1137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pharos Network — State Monitor</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@300;400;500;700&display=swap');
+
+    :root {
+      --void: #060709;
+      --surface: #0d0f14;
+      --raised: #141720;
+      --border: rgba(255,255,255,0.07);
+      --border-bright: rgba(255,255,255,0.14);
+      --text: #e8eaf0;
+      --muted: #5c6070;
+      --dim: #3a3f4e;
+      --signal: #00ffa3;
+      --signal-dim: rgba(0,255,163,0.12);
+      --signal-glow: 0 0 24px rgba(0,255,163,0.3);
+      --warn: #ff6b35;
+      --warn-dim: rgba(255,107,53,0.12);
+      --mono: 'IBM Plex Mono', monospace;
+      --sans: 'Space Grotesk', sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: var(--sans);
+      background: var(--void);
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Noise overlay */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.5;
+    }
+
+    /* Scanline effect */
+    body::after {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,0,0,0.03) 2px,
+        rgba(0,0,0,0.03) 4px
+      );
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .layout {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 260px 1fr;
+      grid-template-rows: auto 1fr;
+      min-height: 100vh;
+    }
+
+    /* ── HEADER ── */
+    .header {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 28px;
+      height: 56px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(6,7,9,0.95);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .wordmark {
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--text);
+    }
+
+    .wordmark em {
+      color: var(--signal);
+      font-style: normal;
+    }
+
+    .header-tags {
+      display: flex;
+      gap: 8px;
+    }
+
+    .tag {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 4px 8px;
+      border-radius: 2px;
+    }
+
+    .tag.active {
+      color: var(--signal);
+      border-color: rgba(0,255,163,0.3);
+      background: var(--signal-dim);
+    }
+
+    .live-badge {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--signal);
+    }
+
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--signal);
+      box-shadow: var(--signal-glow);
+      animation: pulse 2s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(0.8); }
+    }
+
+    /* ── SIDEBAR ── */
+    .sidebar {
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+      padding: 0;
+      overflow-y: auto;
+      position: sticky;
+      top: 56px;
+      height: calc(100vh - 56px);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sidebar-section {
+      border-bottom: 1px solid var(--border);
+      padding: 20px;
+    }
+
+    .sidebar-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 14px;
+    }
+
+    /* Metric Stack — vertical in sidebar */
+    .stat-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .stat-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .stat-name {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .stat-val {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .stat-val.loading {
+      color: var(--dim);
+      font-style: italic;
+    }
+
+    .stat-val.signal {
+      color: var(--signal);
+    }
+
+    /* Nav Links */
+    .nav-links {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-link {
+      font-size: 13px;
+      color: var(--muted);
+      text-decoration: none;
+      padding: 8px 10px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      transition: all 0.15s ease;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .nav-link::before {
+      content: '→';
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--dim);
+      transition: color 0.15s;
+    }
+
+    .nav-link:hover {
+      color: var(--text);
+      background: var(--raised);
+      border-color: var(--border);
+    }
+
+    .nav-link:hover::before {
+      color: var(--signal);
+    }
+
+    /* Sidebar footer */
+    .sidebar-foot {
+      margin-top: auto;
+      padding: 16px 20px;
+      border-top: 1px solid var(--border);
+    }
+
+    .sidebar-foot p {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--dim);
+      line-height: 1.8;
+    }
+
+    /* ── MAIN ── */
+    .main {
+      padding: 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 32px;
+      overflow-x: hidden;
+    }
+
+    /* ── HERO — reversed: text is secondary, number is primary ── */
+    .hero-reversed {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      gap: 2px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .hero-terminal {
+      background: var(--surface);
+      padding: 28px 32px;
+      border-right: 1px solid var(--border);
+    }
+
+    .term-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .term-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+    }
+
+    .term-dot.r { background: #ff5f57; }
+    .term-dot.y { background: #febc2e; }
+    .term-dot.g { background: var(--signal); }
+
+    .term-title {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      margin-left: 4px;
+    }
+
+    #terminalFeed {
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.9;
+      color: #8a9bb5;
+      white-space: pre-wrap;
+      min-height: 180px;
+    }
+
+    #terminalFeed .ok { color: var(--signal); }
+    #terminalFeed .err { color: var(--warn); }
+    #terminalFeed .dim { color: var(--muted); }
+
+    .hero-identity {
+      background: var(--raised);
+      padding: 28px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .hero-identity .sub {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+
+    .hero-identity h1 {
+      font-family: var(--mono);
+      font-size: 42px;
+      font-weight: 700;
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .hero-identity h1 em {
+      display: block;
+      color: var(--signal);
+      font-style: normal;
+    }
+
+    .hero-identity p {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.8;
+      margin-top: 16px;
+    }
+
+    .hero-mini-stats {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 20px;
+    }
+
+    .hero-mini-stat {
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+    }
+
+    .hms-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--dim);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      min-width: 90px;
+    }
+
+    .hms-val {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    /* ── SECTION TITLES ── */
+    .section-eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .section-eyebrow h2 {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text);
+    }
+
+    .section-eyebrow .rule {
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    .section-eyebrow .count {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--dim);
+    }
+
+    /* ── PRIMITIVES — horizontal scroll strip ── */
+    .strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 2px;
+    }
+
+    .strip-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 22px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.2s;
+    }
+
+    .strip-card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, var(--signal), transparent);
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+
+    .strip-card:hover {
+      border-color: var(--border-bright);
+    }
+
+    .strip-card:hover::before {
+      opacity: 1;
+    }
+
+    .strip-number {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--dim);
+      margin-bottom: 12px;
+    }
+
+    .strip-card h3 {
+      font-family: var(--mono);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--signal);
+      margin-bottom: 10px;
+      letter-spacing: -0.01em;
+    }
+
+    .strip-card p {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.75;
+    }
+
+    /* ── BUILD ANGLES — large bordered cards ── */
+    .angles-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 2px;
+    }
+
+    .angle-card {
+      border: 1px solid var(--border);
+      padding: 24px;
+      background: var(--surface);
+      transition: background 0.2s;
+    }
+
+    .angle-card:hover {
+      background: var(--raised);
+    }
+
+    .angle-tag {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--warn);
+      background: var(--warn-dim);
+      border: 1px solid rgba(255,107,53,0.2);
+      padding: 3px 8px;
+      border-radius: 2px;
+      display: inline-block;
+      margin-bottom: 14px;
+    }
+
+    .angle-card h3 {
+      font-size: 18px;
+      font-weight: 500;
+      color: var(--text);
+      margin-bottom: 10px;
+      letter-spacing: -0.02em;
+    }
+
+    .angle-card p {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.8;
+    }
+
+    /* ── REFERENCES — table style ── */
+    .ref-table {
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .ref-row {
+      display: grid;
+      grid-template-columns: 160px 1fr auto;
+      align-items: center;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+      transition: background 0.15s;
+    }
+
+    .ref-row:last-child {
+      border-bottom: none;
+    }
+
+    .ref-row:hover {
+      background: var(--raised);
+    }
+
+    .ref-key {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--dim);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .ref-val {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .ref-link {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--signal);
+      text-decoration: none;
+      border: 1px solid rgba(0,255,163,0.2);
+      padding: 5px 10px;
+      border-radius: 2px;
+      transition: all 0.15s;
+    }
+
+    .ref-link:hover {
+      background: var(--signal-dim);
+      border-color: rgba(0,255,163,0.4);
+    }
+
+    /* ── WHY — inverted: large text on left, bullets on right ── */
+    .why-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.4fr;
+      gap: 2px;
+    }
+
+    .why-statement {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 32px;
+      display: flex;
+      align-items: center;
+    }
+
+    .why-statement blockquote {
+      font-size: clamp(22px, 3vw, 36px);
+      font-weight: 300;
+      line-height: 1.4;
+      color: var(--text);
+      letter-spacing: -0.03em;
+      border: none;
+    }
+
+    .why-statement blockquote strong {
+      color: var(--signal);
+      font-weight: 700;
+    }
+
+    .why-list {
+      background: var(--raised);
+      border: 1px solid var(--border);
+      padding: 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .why-item {
+      display: grid;
+      grid-template-columns: 32px 1fr;
+      gap: 12px;
+    }
+
+    .why-index {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--signal);
+      opacity: 0.6;
+      padding-top: 2px;
+    }
+
+    .why-item h4 {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 5px;
+    }
+
+    .why-item p {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    /* ── FOOTER ── */
+    .footer {
+      border-top: 1px solid var(--border);
+      padding: 20px 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .footer-left {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--dim);
+    }
+
+    .footer-right {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .footer-right span {
+      color: var(--signal);
+    }
+
+    /* ── REFRESH BAR ── */
+    .refresh-bar {
+      height: 2px;
+      background: var(--border);
+      border-radius: 1px;
+      overflow: hidden;
+      margin-top: 12px;
+    }
+
+    .refresh-fill {
+      height: 100%;
+      background: var(--signal);
+      width: 100%;
+      transform-origin: left;
+      animation: drain 20s linear infinite;
+      box-shadow: 0 0 8px rgba(0,255,163,0.5);
+    }
+
+    @keyframes drain {
+      from { transform: scaleX(1); }
+      to { transform: scaleX(0); }
+    }
+
+    /* ── RESPONSIVE ── */
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      .sidebar {
+        position: static;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .hero-reversed {
+        grid-template-columns: 1fr;
+      }
+      .hero-identity {
+        border-top: 1px solid var(--border);
+      }
+      .strip,
+      .angles-grid,
+      .why-grid {
+        grid-template-columns: 1fr;
+      }
+      .ref-row {
+        grid-template-columns: 1fr;
+        gap: 6px;
+      }
+      .main {
+        padding: 20px;
+      }
+      .header {
+        padding: 0 16px;
+      }
+      .header-tags {
+        display: none;
+      }
+    }
+
+    /* ── ENTRY ANIMATION ── */
+    .main > * {
+      animation: fadeUp 0.4s ease both;
+    }
+    .main > *:nth-child(1) { animation-delay: 0.05s; }
+    .main > *:nth-child(2) { animation-delay: 0.12s; }
+    .main > *:nth-child(3) { animation-delay: 0.18s; }
+    .main > *:nth-child(4) { animation-delay: 0.24s; }
+    .main > *:nth-child(5) { animation-delay: 0.30s; }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+
+  <!-- ── HEADER ── -->
+  <header class="header">
+    <div class="header-left">
+      <div class="wordmark">Pharos<em>::</em>Monitor</div>
+      <div class="header-tags">
+        <span class="tag active">RPC Polling</span>
+        <span class="tag">Read-Only</span>
+        <span class="tag">Permissionless</span>
+      </div>
+    </div>
+    <div class="live-badge">
+      <div class="pulse-dot"></div>
+      <span id="rpcStatus">connecting…</span>
+    </div>
+  </header>
+
+  <!-- ── SIDEBAR ── -->
+  <aside class="sidebar">
+
+    <div class="sidebar-section">
+      <div class="sidebar-label">// mainnet state</div>
+      <div class="stat-stack">
+        <div class="stat-row">
+          <span class="stat-name">block</span>
+          <span class="stat-val loading" id="mainnetBlock">—</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-name">gas</span>
+          <span class="stat-val loading" id="mainnetGas">—</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-name">chain_id</span>
+          <span class="stat-val signal loading" id="mainnetChain">—</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-name">rpc</span>
+          <span class="stat-val" style="font-size:10px;color:var(--dim)">rpc.pharos.xyz</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="sidebar-label">// atlantic testnet state</div>
+      <div class="stat-stack">
+        <div class="stat-row">
+          <span class="stat-name">block</span>
+          <span class="stat-val loading" id="testnetBlock">—</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-name">gas</span>
+          <span class="stat-val loading" id="testnetGas">—</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-name">chain_id</span>
+          <span class="stat-val signal loading" id="testnetChain">—</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-name">rpc</span>
+          <span class="stat-val" style="font-size:10px;color:var(--dim)">atlantic.dplabs-internal.com</span>
+        </div>
+      </div>
+      <div class="refresh-bar">
+        <div class="refresh-fill"></div>
+      </div>
+      <div style="margin-top:10px;font-family:var(--mono);font-size:10px;color:var(--dim)">
+        ↻ refresh every 20s — <span id="lastUpdated">waiting…</span>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="sidebar-label">// indexed surfaces</div>
+      <div class="nav-links">
+        <a class="nav-link" href="https://pharos.xyz" target="_blank">Main Site</a>
+        <a class="nav-link" href="https://pharos.xyz/devhub" target="_blank">DevHub</a>
+        <a class="nav-link" href="https://docs.pharos.xyz" target="_blank">Docs</a>
+        <a class="nav-link" href="https://testnet.pharosnetwork.xyz/" target="_blank">Testnet Faucet</a>
+        <a class="nav-link" href="https://www.pharosscan.xyz" target="_blank">Mainnet Explorer</a>
+        <a class="nav-link" href="https://atlantic.pharosscan.xyz/" target="_blank">Testnet Explorer</a>
+        <a class="nav-link" href="https://pharos.socialscan.io/" target="_blank">SocialScan</a>
+      </div>
+    </div>
+
+    <div class="sidebar-foot">
+      <p>
+        Pharos :: Monitor<br/>
+        Chain state. Block cadence.<br/>
+        Gas pricing. Read-only.<br/>
+        No auth required.<br/>
+        <span style="color:var(--signal)">By Kennyy</span>
+      </p>
+    </div>
+
+  </aside>
+
+  <!-- ── MAIN ── -->
+  <main class="main">
+
+    <!-- HERO reversed: terminal is primary, identity is secondary -->
+    <section class="hero-reversed">
+      <div class="hero-terminal">
+        <div class="term-header">
+          <div class="term-dot r"></div>
+          <div class="term-dot y"></div>
+          <div class="term-dot g"></div>
+          <span class="term-title">pharos-monitor — rpc poll log</span>
+        </div>
+        <div id="terminalFeed">[init] pharos :: monitor
+[wait] opening eth_blockNumber + eth_gasPrice + net_version calls…</div>
+      </div>
+      <div class="hero-identity">
+        <div>
+          <div class="sub">// network state monitor</div>
+          <h1>Pharos,<em>observed.</em></h1>
+          <p>Continuous polling of Pharos mainnet and Atlantic testnet via public JSON-RPC. Exposes block height, gas price, and chain identifiers. No indexer dependency. No auth layer. Reads only what nodes expose publicly.</p>
+        </div>
+        <div class="hero-mini-stats">
+          <div class="hero-mini-stat">
+            <span class="hms-label">method</span>
+            <span class="hms-val">JSON-RPC 2.0</span>
+          </div>
+          <div class="hero-mini-stat">
+            <span class="hms-label">poll interval</span>
+            <span class="hms-val">20s</span>
+          </div>
+          <div class="hero-mini-stat">
+            <span class="hms-label">protocols</span>
+            <span class="hms-val">x402, CCTP, SPNs</span>
+          </div>
+          <div class="hero-mini-stat">
+            <span class="hms-label">auth</span>
+            <span class="hms-val">none required</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CORE PRIMITIVES -->
+    <section>
+      <div class="section-eyebrow">
+        <h2>Protocol Layer</h2>
+        <div class="rule"></div>
+        <div class="count">03</div>
+      </div>
+      <div class="strip">
+        <div class="strip-card">
+          <div class="strip-number">01 //</div>
+          <h3>x402</h3>
+          <p>HTTP 402-based micropayment protocol. Enables per-request billing between autonomous agents and API providers without session overhead or subscription state. Settles on-chain.</p>
+        </div>
+        <div class="strip-card">
+          <div class="strip-number">02 //</div>
+          <h3>Circle CCTP</h3>
+          <p>Cross-Chain Transfer Protocol. Burns USDC on origin, mints canonical USDC on destination. Pharos holds domain ID 31. Eliminates bridge risk and wrapped-token liquidity fragmentation.</p>
+        </div>
+        <div class="strip-card">
+          <div class="strip-number">03 //</div>
+          <h3>Oracles + SPNs</h3>
+          <p>External data ingestion via oracle nodes. Specialized Processing Networks handle off-chain compute with on-chain result attestation — applicable to RWA pricing and conditional execution.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- BUILD ANGLES -->
+    <section>
+      <div class="section-eyebrow">
+        <h2>Deployment Patterns</h2>
+        <div class="rule"></div>
+        <div class="count">03</div>
+      </div>
+      <div class="angles-grid">
+        <div class="angle-card">
+          <div class="angle-tag">pattern 01</div>
+          <h3>Metered API Gateway</h3>
+          <p>Route external API calls through x402-enforced paywall logic. Each request carries a signed payment header; the gateway validates on-chain settlement before forwarding. No subscription database required.</p>
+        </div>
+        <div class="angle-card">
+          <div class="angle-tag">pattern 02</div>
+          <h3>RWA Settlement Stack</h3>
+          <p>Feed oracle-attested asset prices into on-chain position contracts. Use CCTP to move USDC collateral cross-chain without re-wrapping. SPNs handle off-chain valuation computation with verifiable output.</p>
+        </div>
+        <div class="angle-card">
+          <div class="angle-tag">pattern 03</div>
+          <h3>Chain State Indexer</h3>
+          <p>Poll eth_blockNumber and eth_gasPrice at configurable intervals. Persist to time-series store. Expose normalized gas history for fee estimation models operating against Pharos mainnet and Atlantic testnet.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- USEFUL REFERENCES — table view -->
+    <section>
+      <div class="section-eyebrow">
+        <h2>Network Endpoints + Indexers</h2>
+        <div class="rule"></div>
+        <div class="count">07</div>
+      </div>
+      <div class="ref-table">
+        <div class="ref-row">
+          <span class="ref-key">mainnet_rpc</span>
+          <span class="ref-val">https://rpc.pharos.xyz — public JSON-RPC node</span>
+          <span></span>
+        </div>
+        <div class="ref-row">
+          <span class="ref-key">testnet_rpc</span>
+          <span class="ref-val">https://atlantic.dplabs-internal.com — Atlantic testnet</span>
+          <span></span>
+        </div>
+        <div class="ref-row">
+          <span class="ref-key">cctp_domain_id</span>
+          <span class="ref-val">31 — Pharos burn/mint domain for USDC transfers</span>
+          <span></span>
+        </div>
+        <div class="ref-row">
+          <span class="ref-key">pharosscan_main</span>
+          <span class="ref-val">Block explorer — mainnet transaction index</span>
+          <a class="ref-link" href="https://www.pharosscan.xyz" target="_blank">open ↗</a>
+        </div>
+        <div class="ref-row">
+          <span class="ref-key">pharosscan_test</span>
+          <span class="ref-val">Block explorer — Atlantic testnet index</span>
+          <a class="ref-link" href="https://atlantic.pharosscan.xyz/" target="_blank">open ↗</a>
+        </div>
+        <div class="ref-row">
+          <span class="ref-key">socialscan</span>
+          <span class="ref-val">Alternative indexer surface with address analytics</span>
+          <a class="ref-link" href="https://pharos.socialscan.io/" target="_blank">open ↗</a>
+        </div>
+        <div class="ref-row">
+          <span class="ref-key">protocol_docs</span>
+          <span class="ref-val">docs.pharos.xyz — RPC specs, contract refs, testnet access</span>
+          <a class="ref-link" href="https://docs.pharos.xyz" target="_blank">open ↗</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- WHY THIS WORKS -->
+    <section>
+      <div class="section-eyebrow">
+        <h2>Design Constraints</h2>
+        <div class="rule"></div>
+      </div>
+      <div class="why-grid">
+        <div class="why-statement">
+          <blockquote>
+            Queries issued directly to <strong>public RPC nodes.</strong> No intermediary. No cache layer. No rate-limited wrapper API.
+          </blockquote>
+        </div>
+        <div class="why-list">
+          <div class="why-item">
+            <span class="why-index">01</span>
+            <div>
+              <h4>No signing requirement</h4>
+              <p>eth_blockNumber, eth_gasPrice, and net_version are unauthenticated read methods. The monitor issues them without a connected signer or private key present in scope.</p>
+            </div>
+          </div>
+          <div class="why-item">
+            <span class="why-index">02</span>
+            <div>
+              <h4>Stateless between polls</h4>
+              <p>Each 20-second cycle is an independent fetch. No session is maintained, no prior response is assumed valid. Stale data from a failed cycle does not persist into the next.</p>
+            </div>
+          </div>
+          <div class="why-item">
+            <span class="why-index">03</span>
+            <div>
+              <h4>Additive by default</h4>
+              <p>Additional RPC methods, secondary indexers, or SPN status endpoints can be appended to the polling cycle without restructuring the existing data flow or display layer.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- FOOTER -->
+  <footer class="footer" style="grid-column: 1 / -1;">
+    <div class="footer-left">pharos :: monitor — chain state v0</div>
+    <div class="footer-right">Pharos Network — <span>By Kennyy</span></div>
+  </footer>
+
+</div>
+
+<script>
+  const endpoints = {
+    mainnet: 'https://rpc.pharos.xyz',
+    testnet: 'https://atlantic.dplabs-internal.com'
+  };
+
+  const statusEl = document.getElementById('rpcStatus');
+  const terminalEl = document.getElementById('terminalFeed');
+  const lastUpdatedEl = document.getElementById('lastUpdated');
+
+  function nowText() {
+    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  function hexToInt(hex) { return parseInt(hex, 16); }
+  function weiToGwei(hex) { return (parseInt(hex, 16) / 1e9).toFixed(2); }
+
+  function setVal(id, value, extraClass) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = value;
+    el.classList.remove('loading');
+    if (extraClass) el.classList.add(extraClass);
+  }
+
+  function renderTerminal(lines) {
+    terminalEl.innerHTML = lines.map(line => {
+      if (line.startsWith('[ok]')) return `<span class="ok">${line}</span>`;
+      if (line.startsWith('[err]') || line.startsWith('[warn]')) return `<span class="err">${line}</span>`;
+      if (line.startsWith('[note]') || line.startsWith('[angle]')) return `<span style="color:#6a7f9a">${line}</span>`;
+      return `<span class="dim">${line}</span>`;
+    }).join('\n');
+  }
+
+  async function rpcCall(url, method, params = []) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method, params, id: 1 })
+    });
+    if (!res.ok) throw new Error(`${method} → HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message || 'RPC error');
+    return data.result;
+  }
+
+  async function fetchNetwork(url) {
+    const [block, gas, chainId] = await Promise.all([
+      rpcCall(url, 'eth_blockNumber'),
+      rpcCall(url, 'eth_gasPrice'),
+      rpcCall(url, 'net_version')
+    ]);
+    return {
+      block: hexToInt(block).toLocaleString(),
+      gas: `${weiToGwei(gas)} gwei`,
+      chainId
+    };
+  }
+
+  async function refresh() {
+    const lines = [
+      `[init] pharos :: monitor`,
+      `[time] ${nowText()}`,
+      `[poll] dispatching eth_blockNumber / eth_gasPrice / net_version`
+    ];
+    renderTerminal(lines);
+
+    try {
+      const [mainnet, testnet] = await Promise.all([
+        fetchNetwork(endpoints.mainnet),
+        fetchNetwork(endpoints.testnet)
+      ]);
+
+      setVal('mainnetBlock', mainnet.block);
+      setVal('testnetBlock', testnet.block);
+      setVal('mainnetGas', mainnet.gas);
+      setVal('testnetGas', testnet.gas);
+      setVal('mainnetChain', mainnet.chainId);
+      setVal('testnetChain', testnet.chainId);
+
+      statusEl.textContent = 'nodes responding';
+
+      lines.push(`[ok] mainnet chain_id=${mainnet.chainId} height=${mainnet.block} basefee=${mainnet.gas}`);
+      lines.push(`[ok] testnet chain_id=${testnet.chainId} height=${testnet.block} basefee=${testnet.gas}`);
+      lines.push(`[note] both nodes returned valid responses — data current as of this cycle`);
+      lines.push(`[ref] CCTP domain_id=31 · x402 payment headers · SPN attestation layer`);
+      renderTerminal(lines);
+      lastUpdatedEl.textContent = nowText();
+    } catch (err) {
+      statusEl.textContent = 'node unreachable';
+      lines.push(`[err] ${err.message}`);
+      lines.push(`[warn] RPC query failed — cached values may be stale — retry next cycle`);
+      renderTerminal(lines);
+      lastUpdatedEl.textContent = nowText();
+    }
+  }
+
+  refresh();
+  setInterval(refresh, 20000);
+</script>
+</body>
+</html>
